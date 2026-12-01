@@ -1,6 +1,6 @@
 {
   "name": "lunchmoney-mcp-server",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "description": "Self-hostable remote MCP server for Lunch Money with built-in OAuth 2.1 — works with claude.ai custom connectors (mobile/web/desktop).",
   "private": true,
   "type": "module",
@@ -14,7 +14,7 @@
     "node": ">=22.22.0",
     "pnpm": ">=11"
   },
-  "packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
+  "packageManager": "pnpm@12.24.0+sha512.5f90f50a48aa40f01dc43bd3acb528922fd899d3b909015fdb23af73bb31c578f29ceb29be9a4d6f0146adb34206aac332796043cc5024b815ef76288cbac767",
   "scripts": {
     "start": "node server.mjs",
     "audit": "pnpm audit --audit-level=moderate",
