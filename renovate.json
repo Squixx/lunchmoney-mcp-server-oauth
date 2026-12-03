@@ -93,6 +93,12 @@
       "matchDepNames": ["betterleaks/betterleaks"],
       "automerge": false,
       "prBodyNotes": ["⚠️ **Also update `BETTERLEAKS_SHA256` in this PR**: copy the `betterleaks_{{{newVersion}}}_linux_x64.tar.gz` line from https://github.com/betterleaks/betterleaks/releases/download/v{{{newVersion}}}/checksums.txt. The secret scan fails its checksum check until it matches."]
+    },
+    {
+      "description": "cross-spawn is only pinned through a pnpm override, as a security floor (>=7.1.0). v8 is ESM-only with no default export, which breaks @modelcontextprotocol/sdk's `import spawn from 'cross-spawn'` in client/stdio.js. Leave the major to the SDK. Override PRs also touch only pnpm-workspace.yaml, so bumpVersion never fires and CI's version guard fails them (#144).",
+      "matchPackageNames": ["cross-spawn"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }
