@@ -28,7 +28,7 @@ ENV COREPACK_ENABLE_STRICT=1 \
 # Corepack left the Node distribution in v25, so install it explicitly. On
 # older Nodes this replaces the bundled copy with the same pinned version.
 # renovate: datasource=npm depName=corepack
-ARG COREPACK_VERSION=0.36.0
+ARG COREPACK_VERSION=0.37.0
 RUN npm install -g --ignore-scripts "corepack@${COREPACK_VERSION}" && \
     corepack enable
 
