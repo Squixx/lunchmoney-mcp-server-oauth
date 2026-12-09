@@ -62,10 +62,9 @@
       "automerge": true
     },
     {
-      "description": "GitHub Actions are pinned to commit SHAs by helpers:pinGitHubActionDigests, and a stale pin is its own supply-chain risk. Grouped so a round of digest bumps is one PR instead of eight, and automerged — the workflow that would break is the one running on the PR.",
+      "description": "GitHub Actions are pinned to commit SHAs by helpers:pinGitHubActionDigests, and a stale pin is its own supply-chain risk. Automerged — the workflow that would break is the one running on the PR. Batched with the other automerged updates by the daily rule at the end.",
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
-      "groupName": "github actions",
       "automerge": true
     },
     {
@@ -99,6 +98,14 @@
       "matchPackageNames": ["cross-spawn"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "Batch every update that automerges into one PR a day, so main gets one merge and at most one release per day instead of one per dependency. The matchers mirror the automerge rules above: non-major updates from the npm, Dockerfile, GitHub Actions and compose managers, minus the upstream Lunch Money tools. Manual updates stay out (majors, the regex-managed corepack and betterleaks pins), because one non-automerge update in a group blocks automerge for the whole batch. Security PRs are not grouped or scheduled: Renovate's vulnerabilityAlerts defaults (groupName null, no schedule) take precedence over packageRules. Trade-off: one update that fails CI holds the whole batch until it is fixed or excluded.",
+      "matchManagers": ["npm", "dockerfile", "github-actions", "docker-compose"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
+      "matchPackageNames": ["!@akutishevsky/lunchmoney-mcp"],
+      "groupName": "daily automerge",
+      "schedule": ["before 6am"]
     }
   ]
 }
