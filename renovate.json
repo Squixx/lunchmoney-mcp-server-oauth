@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "description": "Automerge is gated on CI: every rule below merges only after the audit job (frozen install, syntax check, sanitizer unit tests, full OAuth + MCP smoke test, pnpm audit) and the multi-arch image build go green on the PR. Anything CI cannot judge — a major, a change to the tool surface the LLM sees — stays manual.",
+  "timezone": "Europe/Amsterdam",
   "minimumReleaseAge": "3 days",
   "internalChecksFilter": "strict",
   "osvVulnerabilityAlerts": true,
