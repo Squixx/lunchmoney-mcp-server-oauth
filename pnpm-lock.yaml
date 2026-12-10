@@ -190,7 +190,7 @@ overrides:
   body-parser: '>=2.3.0 <3'
   qs: '>=6.16.0'
   proxy-addr: '>=2.0.8 <3'
-  hono@>=4.12.4 <4.13.11: ^4.13.11
+  hono@>=4.12.4 <4.13.11: ^5.0.0
   ip-address@<=10.7.3: ^10.7.4
   zod@<4.6.6: ^4.6.6
   body-parser@>=2.0.0 <2.4.0: ^2.4.0
@@ -224,7 +224,7 @@ packages:
     resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4.13.11
+      hono: ^5.0.0
 
   '@modelcontextprotocol/sdk@1.32.2':
     resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
@@ -404,9 +404,9 @@ packages:
     resolution: {integrity: sha512-ej4AhfhfL2Q2zpMmLo7U1Uv9+PyhIZpgQLGT1F9miIGmiCJIoCgSmczFdrc97mWT4kVY72KA+WnnhJ5pghSvSg==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.18:
-    resolution: {integrity: sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.0:
+    resolution: {integrity: sha512-+EP4+PFiq78pifh+iQKBQFkavoP37i+ZAPaV1cVdU+fpBRe25Sp1M2pwZb01Ixt5d3GL5Hndtv9V9pGHgw7hxw==}
+    engines: {node: '>=22.12.0'}
 
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
@@ -612,13 +612,13 @@ snapshots:
       - '@cfworker/json-schema'
       - supports-color
 
-  '@hono/node-server@2.1.6(hono@4.13.18)':
+  '@hono/node-server@2.1.6(hono@5.0.0)':
     dependencies:
-      hono: 4.13.18
+      hono: 5.0.0
 
   '@modelcontextprotocol/sdk@1.32.2':
     dependencies:
-      '@hono/node-server': 2.1.6(hono@4.13.18)
+      '@hono/node-server': 2.1.6(hono@5.0.0)
       ajv: 8.20.0
       ajv-formats: 3.0.1
       content-type: 1.0.5
@@ -628,7 +628,7 @@ snapshots:
       eventsource-parser: 3.0.8
       express: 5.3.0
       express-rate-limit: 8.5.2(express@5.3.0)
-      hono: 4.13.18
+      hono: 5.0.0
       jose: 6.2.3
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -824,7 +824,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.18: {}
+  hono@5.0.0: {}
 
   http-errors@2.0.1:
     dependencies:
