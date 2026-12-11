@@ -50,7 +50,7 @@ COPY server.mjs oauth.mjs sanitize.mjs ./
 
 # ---- runtime ----------------------------------------------------------------
 # Pin by digest because :nonroot is rolling.
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:74cf04c584a2d4a68f1dfe329f2cde4d98e5bdc37e760b4c7fe5bcb8874c9e67
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:98f3e55809fbef854a14bbcfc7a83e70906ff818643b60ff1c997a1c9ff49ac9
 
 WORKDIR /app
 
