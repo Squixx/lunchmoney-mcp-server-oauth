@@ -13,6 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 const PORT = 3199;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SECRET = "smoke-test-secret-0123456789abcdef0123456789abcdef";
+const LIMITED = "smoke-test-limited-0123456789abcdef0123456789abcd";
 let failures = 0;
 const check = (name, cond, extra = "") => {
   console.log(`${cond ? "PASS" : "FAIL"}: ${name}${cond ? "" : " — " + extra}`);
@@ -25,6 +26,7 @@ const srv = spawn("node", ["server.mjs"], {
     PORT: String(PORT),
     BASE_URL: BASE,
     MCP_AUTH_TOKEN: SECRET,
+    MCP_LIMITED_TOKEN: LIMITED,
     LUNCHMONEY_API_TOKEN: "fake-token-for-smoke-test",
   },
   stdio: ["ignore", "pipe", "inherit"],
@@ -54,6 +56,7 @@ try {
     const r = await fetch(BASE + p);
     const j = await r.json();
     check(`discovery ${p}`, r.status === 200 && (j.issuer === BASE || j.resource === `${BASE}/mcp`), JSON.stringify(j));
+    check(`discovery ${p} lists both scopes`, j.scopes_supported?.join(" ") === "lunchmoney:full lunchmoney:limited");
   }
 
   // Dynamic client registration
@@ -115,6 +118,7 @@ try {
   r = await exchange(code2, verifier);
   const tok = await r.json();
   check("token exchange succeeds", r.status === 200 && !!tok.access_token && !!tok.refresh_token && tok.token_type === "Bearer");
+  check("no scope requested + full password → full", tok.scope === "lunchmoney:full", tok.scope);
   r = await exchange(code2, verifier);
   check("code replay rejected", r.status === 400);
 
@@ -173,6 +177,53 @@ try {
   // invalid values must still be rejected, proving validation isn't disabled.
   const badDate = await callTool("get_transactions", { start_date: "not-a-date" });
   check("get_transactions with malformed start_date still rejected", /Input validation error/i.test(errText(badDate)), errText(badDate).slice(0, 200));
+
+  // Scopes: the password sets the ceiling, the request can only narrow it.
+  const tokenFor = async (password, scope) => {
+    const q = authQs(scope ? { scope } : {});
+    const t = /name="txn" value="([^"]+)"/.exec(await (await fetch(`${BASE}/authorize?${q}`)).text())?.[1];
+    const c = new URL((await form("/consent", { txn: t, password })).headers.get("location")).searchParams.get("code");
+    return (await exchange(c, verifier)).json();
+  };
+  const limTok = await tokenFor(LIMITED, "lunchmoney:full");
+  check("limited password asking for full → limited", limTok.scope === "lunchmoney:limited", limTok.scope);
+  const narrowed = await tokenFor(SECRET, "lunchmoney:limited");
+  check("full password asking for limited → limited", narrowed.scope === "lunchmoney:limited", narrowed.scope);
+  r = await form("/token", { grant_type: "refresh_token", refresh_token: limTok.refresh_token, client_id: reg.client_id });
+  const limTok2 = await r.json();
+  check("refresh keeps the limited scope", r.status === 200 && limTok2.scope === "lunchmoney:limited", limTok2.scope);
+
+  const listAs = async (token) =>
+    ((await (await mcp({ jsonrpc: "2.0", id: 4, method: "tools/list", params: {} }, token)).json()).result?.tools ?? []).map((t) => t.name);
+  const fullNames = await listAs(tok2.access_token);
+  check("full scope lists delete tools", fullNames.includes("delete_transaction") && fullNames.includes("create_transactions"));
+  const limNames = await listAs(limTok2.access_token);
+  check(
+    "limited scope lists reads and organising writes",
+    ["get_transactions", "get_budget_summary", "update_transaction", "update_transactions_bulk", "split_transaction", "create_tag", "upsert_budget"].every((n) => limNames.includes(n)),
+    limNames.join(","),
+  );
+  check(
+    "limited scope hides money-changing tools",
+    !limNames.some((n) => n.startsWith("delete_") || ["create_transactions", "create_manual_account", "update_manual_account", "update_account_settings", "attach_file_to_transaction", "upsert_account_balance_history"].includes(n)),
+    limNames.filter((n) => !n.startsWith("get_")).join(","),
+  );
+  const callAs = async (token, name, args) =>
+    (await mcp({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name, arguments: args } }, token)).json();
+  const refused = (j) => /not (available|writable) with the lunchmoney:limited scope/.test(errText(j));
+  check("limited: delete_transaction refused", refused(await callAs(limTok2.access_token, "delete_transaction", { transaction_id: 1 })));
+  for (const f of ["amount", "date", "currency", "manual_account_id", "plaid_account_id"]) {
+    const j = await callAs(limTok2.access_token, "update_transaction", { transaction_id: 1, update: { [f]: f === "date" ? "2026-01-01" : 1 } });
+    check(`limited: update_transaction.${f} refused`, refused(j), errText(j).slice(0, 200));
+  }
+  let j = await callAs(limTok2.access_token, "update_transactions_bulk", { transactions: [{ id: 1, category_id: 2 }, { id: 2, date: "2026-01-01" }] });
+  check("limited: bulk with a date refused", refused(j) && /transactions\[1\]\.date/.test(errText(j)), errText(j).slice(0, 200));
+  j = await callAs(limTok2.access_token, "update_transaction", { transaction_id: 1, update: { category_id: 2, payee: "x", status: "reviewed", additional_tag_ids: [3] } });
+  check("limited: category/payee/status/tags pass the scope check", !refused(j), errText(j).slice(0, 200));
+  j = await callAs(limTok2.access_token, "split_transaction", { transaction_id: 1, child_transactions: [{ amount: 1, date: "2026-01-01" }, { amount: 2, date: "2026-01-02" }] });
+  check("limited: split with child dates passes the scope check", !refused(j), errText(j).slice(0, 200));
+  j = await callAs(tok2.access_token, "update_transaction", { transaction_id: 1, update: { amount: 1 } });
+  check("full: update_transaction.amount passes", !refused(j), errText(j).slice(0, 200));
 
   r = await mcp(null, tok2.access_token, "GET");
   check("GET /mcp → 405 (stateless)", r.status === 405);
