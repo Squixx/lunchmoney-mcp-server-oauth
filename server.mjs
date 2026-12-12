@@ -20,15 +20,22 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createOAuth } from "./oauth.mjs";
 import { sanitizeRpcBody } from "./sanitize.mjs";
+import { SCOPE_LIMITED, applyScope, checkLimitedCall } from "./scope.mjs";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const { LUNCHMONEY_API_TOKEN, MCP_AUTH_TOKEN, BASE_URL } = process.env;
+// Optional second consent password; it only ever yields the limited scope.
+const MCP_LIMITED_TOKEN = process.env.MCP_LIMITED_TOKEN || undefined;
 
 for (const [name, ok] of [
   ["LUNCHMONEY_API_TOKEN", !!LUNCHMONEY_API_TOKEN],
   // 32+ chars: the consent password doubles as the OAuth signing-key seed.
   ["MCP_AUTH_TOKEN (min 32 chars)", (MCP_AUTH_TOKEN ?? "").length >= 32],
   ["BASE_URL (public https URL, e.g. https://lm.example.com)", /^https?:\/\//.test(BASE_URL ?? "")],
+  [
+    "MCP_LIMITED_TOKEN (optional; min 32 chars, different from MCP_AUTH_TOKEN)",
+    MCP_LIMITED_TOKEN === undefined || (MCP_LIMITED_TOKEN.length >= 32 && MCP_LIMITED_TOKEN !== MCP_AUTH_TOKEN),
+  ],
 ]) {
   if (!ok) {
     console.error(`FATAL: missing or invalid env var: ${name}`);
@@ -74,6 +81,7 @@ try {
 const { router: oauthRouter, requireAuth } = createOAuth({
   baseUrl: BASE_URL,
   authPassword: MCP_AUTH_TOKEN,
+  limitedPassword: MCP_LIMITED_TOKEN,
   serviceName: "lunchmoney-mcp",
 });
 
@@ -84,7 +92,23 @@ app.get("/healthz", (_req, res) => res.status(200).type("text/plain").send("ok")
 
 app.use(oauthRouter);
 
+// A limited token's tools/call is checked before upstream sees it (see
+// scope.mjs). Returns the JSON-RPC error reply for the first refused call in
+// the body (a single message or a batch), or null.
+const refuseLimitedCall = (body) => {
+  for (const msg of Array.isArray(body) ? body : [body]) {
+    if (msg?.method !== "tools/call") continue;
+    const reason = checkLimitedCall(msg.params?.name, msg.params?.arguments);
+    if (reason) return { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32602, message: reason } };
+  }
+  return null;
+};
+
 app.post("/mcp", requireAuth, express.json({ limit: "256kb" }), async (req, res) => {
+  if (req.mcpScope === SCOPE_LIMITED) {
+    const refusal = refuseLimitedCall(req.body);
+    if (refusal) return res.status(200).json(refusal);
+  }
   // Fresh pair per request (stateless mode). enableJsonResponse makes the
   // reply a plain JSON body instead of an SSE stream — simpler through the
   // proxy, and supported by every Streamable-HTTP client.
@@ -102,6 +126,7 @@ app.post("/mcp", requireAuth, express.json({ limit: "256kb" }), async (req, res)
     // serialized as `null`), so they don't trip upstream validation. Keeps
     // nulls the schema allows — those clear fields on write tools.
     sanitizeRpcBody(req.body, toolSchemas);
+    applyScope(mcpServer, req.mcpScope);
     await mcpServer.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (err) {

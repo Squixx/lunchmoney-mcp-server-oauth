@@ -19,12 +19,12 @@ env:
   # context excludes (.dockerignore). A push that touches none of these
   # produces a byte-identical image, so it builds, publishes and releases
   # nothing. Keep in sync with the COPY lines in the Dockerfile.
-  IMAGE_PATHS: '^(Dockerfile|\.dockerignore|server\.mjs|oauth\.mjs|sanitize\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/image\.yml)$'
+  IMAGE_PATHS: '^(Dockerfile|\.dockerignore|server\.mjs|oauth\.mjs|sanitize\.mjs|scope\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/image\.yml)$'
   # The subset that changes the image *contents*, and so must ship under a new
   # version tag. Dockerfile / .dockerignore / workflow changes are deliberately
   # excluded: base-image digest bumps ride the weekly rebuild under the same
   # version.
-  VERSIONED_PATHS: '^(server\.mjs|oauth\.mjs|sanitize\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'
+  VERSIONED_PATHS: '^(server\.mjs|oauth\.mjs|sanitize\.mjs|scope\.mjs|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -169,6 +169,7 @@ jobs:
           node --check server.mjs
           node --check oauth.mjs
           node --check sanitize.mjs
+          node --check scope.mjs
 
       - name: Null-sanitizer unit tests
         # Verifies schema-forbidden nulls are pruned while schema-permitted

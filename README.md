@@ -59,6 +59,41 @@ store, which means:
 | access token | 1 hour |
 | refresh token | 90 days, rotated on every refresh |
 
+## Scopes
+
+Every token carries one of two scopes. **The password decides the ceiling;
+the client's `scope` request can only narrow it.**
+
+| Consent password | Client asks for | Token gets |
+|------------------|-----------------|------------|
+| `MCP_AUTH_TOKEN` | nothing, or `lunchmoney:full` | `lunchmoney:full` |
+| `MCP_AUTH_TOKEN` | `lunchmoney:limited` | `lunchmoney:limited` |
+| `MCP_LIMITED_TOKEN` | anything | `lunchmoney:limited` |
+
+Claude's connector asks for no scope, so it gets full access as before.
+Refresh keeps the scope, and a token without a valid scope is rejected.
+
+`lunchmoney:limited` is for an agent that reads untrusted text: it can
+organise the books but not change what happened.
+
+- **Allowed:** every `get_*` tool; `update_transaction` and
+  `update_transactions_bulk` with only `payee`, `notes`, `category_id`,
+  `tag_ids`, `additional_tag_ids`, `status`, `recurring_id` and
+  `custom_metadata`; `split_transaction` (children must add up to the
+  parent, so child amounts and dates are allowed) and
+  `unsplit_transaction`; `create_transaction_group`; create/update
+  categories and tags; `upsert_budget` and `remove_budget`;
+  `trigger_plaid_fetch`.
+- **Not allowed:** a transaction's `amount`, `date`, `currency`,
+  `external_id` or account; `create_transactions`; every `delete_*`;
+  manual accounts, crypto, balance history, settings and attachments.
+
+Disallowed tools are removed from `tools/list` for a limited token. A call
+with a disallowed field is rejected (JSON-RPC `-32602`) before Lunch Money
+sees it, not silently stripped. Both checks are allowlists in `scope.mjs`,
+so a tool or field a new upstream version adds stays out of the limited
+scope until it is listed there.
+
 ## Quick start
 
 ```sh
@@ -118,6 +153,7 @@ lm.example.com {
 |------------------------|----------|---------|---------------------------------------------------|
 | `LUNCHMONEY_API_TOKEN` | yes      | —       | From Lunch Money → Settings → Developers          |
 | `MCP_AUTH_TOKEN`       | yes      | —       | OAuth consent password **and** HKDF seed for the token-signing key. Min 32 chars; use `openssl rand -base64 48` |
+| `MCP_LIMITED_TOKEN`    | no       | —       | Second consent password that only ever grants `lunchmoney:limited` (see *Scopes*). Min 32 chars, must differ from `MCP_AUTH_TOKEN` |
 | `BASE_URL`             | yes      | —       | Public URL the OAuth issuer advertises            |
 | `PORT`                 | no       | `3000`  | Listen port                                       |
 
@@ -140,9 +176,17 @@ The process exits non-zero at startup if anything required is missing.
 
 Honest list — read before exposing your finances to the internet:
 
-- **Single-user, single-secret.** Anyone with `MCP_AUTH_TOKEN` gets full
-  read/write access to your Lunch Money account. There are no scopes, no
-  per-client permissions, no user accounts. This is a personal server.
+- **Single-user.** Anyone with `MCP_AUTH_TOKEN` gets full read/write
+  access to your Lunch Money account; anyone with `MCP_LIMITED_TOKEN` gets
+  the limited scope. There are no per-client permissions and no user
+  accounts. This is a personal server.
+- The limited scope is enforced here, not by Lunch Money: the API token
+  behind it can still do everything. It narrows what an MCP client can ask
+  for. It does not protect against someone with access to the container.
+- `MCP_LIMITED_TOKEN` is not the signing seed. Rotating it stops new
+  limited consents but leaves issued limited tokens valid until they
+  expire; to revoke those, rotate `MCP_AUTH_TOKEN` (which revokes
+  everything).
 - Open dynamic client registration is intentional and spec-conformant:
   registering grants nothing; only the consent password turns a client
   into an authorized one, and client IDs are self-signed blobs (nothing is
@@ -162,7 +206,7 @@ Honest list — read before exposing your finances to the internet:
   strings (anyone who sends you a payment names the payee). Claude
   processes those through the same context that can call write tools.
   Consider Lunch Money's data sensitivity before enabling write-heavy
-  workflows.
+  workflows, and give agents that read the open web the limited scope.
 
 ## Versioning & releases
 
