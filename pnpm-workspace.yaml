@@ -53,7 +53,7 @@ overrides:
   # differentials). Pulled in through the SDK (directly and via
   # @hono/node-server). Patched in 4.13.5; kept on the 4.x line the SDK's
   # peer range expects.
-  hono: '>=4.13.5 <5'
+  hono: '>=4.13.5 <6'
   # GHSA-p95v-992w-h6c3 — prototype pollution when decoding untrusted
   # TOON input. Pulled in through @akutishevsky/lunchmoney-mcp. Patched
   # in 2.3.1.
