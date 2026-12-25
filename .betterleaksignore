@@ -1,6 +1,8 @@
 # Betterleaks baseline: findings already in git history, one fingerprint per
-# line (commit:file:rule:line). CI scans the full history and fails on anything
-# not listed here. Never add a new secret to this file to get CI green.
+# line (SHA-256 of the exact secret value, `match.fingerprint` in the JSON
+# report). An entry ignores that value everywhere, not just in one commit. CI
+# scans the full history and fails on anything not listed here. Never add a new
+# secret to this file to get CI green.
 
 # Test fixture: the deliberately wrong consent password in the smoke test.
-01cac1b11e9818f627f9d4c7ab8748c8fe3cfc4b:smoke-test.mjs:generic-password:99
+8810ad581e59f2bc3928b261707a71308f7e139eb04820366dc4d5c18d980225

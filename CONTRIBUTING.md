@@ -28,8 +28,8 @@ git config core.hooksPath .githooks   # Betterleaks secret scan on every commit
 ```
 
 The pre-commit hook needs [Betterleaks](https://github.com/betterleaks/betterleaks)
-on your `PATH` (`brew install betterleaks`); without it the hook warns and
-skips, and CI still catches the leak.
+v2 on your `PATH` (`brew install --cask betterleaks/tap/betterleaks`); without
+it the hook warns and skips, and CI still catches the leak.
 
 `pnpm test` boots a throwaway server on a local port with dummy credentials
 and exercises the whole flow — it makes no calls to the Lunch Money API, so
