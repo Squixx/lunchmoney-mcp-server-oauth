@@ -126,6 +126,24 @@ try {
   const tok2 = await r.json();
   check("refresh grant rotates tokens", r.status === 200 && !!tok2.access_token && tok2.refresh_token !== tok.refresh_token);
 
+  // Refresh tokens are bound to the client they were issued to
+  r = await fetch(`${BASE}/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ redirect_uris: [redirectUri], client_name: "other" }),
+  });
+  const otherReg = await r.json();
+  check("second client registered", r.status === 201 && !!otherReg.client_id && otherReg.client_id !== reg.client_id);
+  for (const [name, client] of [
+    ["missing", {}],
+    ["bogus", { client_id: "bogus" }],
+    ["another client's", { client_id: otherReg.client_id }],
+  ]) {
+    r = await form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, ...client });
+    const body = await r.json();
+    check(`refresh rejects ${name} client_id`, r.status === 400 && body.error === "invalid_grant", `${r.status} ${body.error}`);
+  }
+
   // MCP endpoint: 401 without token, JSON-RPC with token
   const initBody = {
     jsonrpc: "2.0",
