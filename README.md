@@ -154,10 +154,22 @@ lm.example.com {
 | `LUNCHMONEY_API_TOKEN` | yes      | —       | From Lunch Money → Settings → Developers          |
 | `MCP_AUTH_TOKEN`       | yes      | —       | OAuth consent password **and** HKDF seed for the token-signing key. Min 32 chars; use `openssl rand -base64 48` |
 | `MCP_LIMITED_TOKEN`    | no       | —       | Second consent password that only ever grants `lunchmoney:limited` (see *Scopes*). Min 32 chars, must differ from `MCP_AUTH_TOKEN` |
+| `ALLOWED_REDIRECT_URIS` | no      | —       | Extra OAuth redirect URIs, comma-separated exact `https` URIs, added to the built-in `https://claude.ai/api/mcp/auth_callback`. See below |
 | `BASE_URL`             | yes      | —       | Public URL the OAuth issuer advertises            |
 | `PORT`                 | no       | `3000`  | Listen port                                       |
 
-The process exits non-zero at startup if anything required is missing.
+The process exits non-zero at startup if anything required is missing
+or a value is invalid.
+
+> **Hosted clients other than Claude need configuration (since 0.9.0).**
+> Only the claude.ai callback and loopback `http` redirects (`localhost`,
+> `127.0.0.1`, `[::1]`, any port: Claude Code, MCP Inspector) work out of the
+> box. Any other client with an `https` callback is refused, including one that
+> connected before the upgrade as soon as it has to authorize again. Add its
+> exact callback URL, for example
+> `ALLOWED_REDIRECT_URIS=https://client.example.com/oauth/callback`. There are
+> no wildcards. Only list callbacks of services you trust: whoever runs one
+> receives the access you approve.
 
 ## Endpoints
 
@@ -187,12 +199,20 @@ Honest list — read before exposing your finances to the internet:
   limited consents but leaves issued limited tokens valid until they
   expire; to revoke those, rotate `MCP_AUTH_TOKEN` (which revokes
   everything).
-- Open dynamic client registration is intentional and spec-conformant:
-  registering grants nothing; only the consent password turns a client
-  into an authorized one, and client IDs are self-signed blobs (nothing is
+- Dynamic client registration is open to anyone, but only for allowed
+  redirect URIs: the claude.ai callback, loopback `http`, and what you list
+  in `ALLOWED_REDIRECT_URIS`. Without that limit anyone could register a
+  client that sends your approval to their own server. The list is checked
+  at registration, on the consent page and again before a code is issued, so
+  client IDs registered under a wider list stop working. Registering grants
+  nothing by itself, and client IDs are self-signed blobs (nothing is
   stored, so registration spam costs nothing).
-- PKCE S256 is mandatory; redirect URIs must match registration exactly
-  and be `https` (or loopback `http` for local dev tools).
+- The consent page shows the host that will receive access. **Check it
+  before you enter the password**, and only approve a connection you started
+  yourself. The client name next to it is whatever the client claims to be.
+- The allowlist does not touch tokens that were already issued. If you may
+  have approved an unknown client before 0.9.0, rotate `MCP_AUTH_TOKEN`.
+- PKCE S256 is mandatory; redirect URIs must match registration exactly.
 - Consent password comparison is constant-time, with a 750 ms delay on
   failure — but your real brute-force defense is the secret's entropy
   (256+ bits) plus edge rate limiting.

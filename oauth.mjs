@@ -58,7 +58,40 @@ const requestedScope = (raw) => {
   return SCOPE_FULL;
 };
 
-export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceName }) {
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// The one callback the hosted Claude apps (web, desktop, mobile) use:
+// https://claude.com/docs/connectors/building/authentication
+const DEFAULT_REDIRECT_URIS = ["https://claude.ai/api/mcp/auth_callback"];
+
+// A parsed URL, or null when it isn't one or carries userinfo
+// (https://claude.ai@evil.example), which has no place in a redirect URI.
+const parseRedirectUri = (uri) => {
+  if (typeof uri !== "string") return null;
+  let u;
+  try {
+    u = new URL(uri);
+  } catch {
+    return null;
+  }
+  return u.username || u.password ? null : u;
+};
+
+// Parses the comma-separated ALLOWED_REDIRECT_URIS. Returns null when any
+// entry isn't an exact https URI: wildcards and fragments are refused, since
+// they would never match what the operator had in mind.
+export const parseAllowedRedirectUris = (raw) => {
+  const uris = String(raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const valid = uris.every((uri) => {
+    const u = parseRedirectUri(uri);
+    return u?.protocol === "https:" && !/[*#]/.test(uri);
+  });
+  return valid ? uris : null;
+};
+
+// allowedRedirectUris: https redirect URIs to accept besides the default ones.
+export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceName, allowedRedirectUris = [] }) {
   const issuer = baseUrl.replace(/\/+$/, "");
   // v2: tokens carry a scope. Bumping the info string invalidated every
   // scope-less v1 token, so no token without a scope can exist.
@@ -106,15 +139,16 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     return false;
   };
 
+  // Whoever owns the redirect URI receives the authorization code, so https
+  // ones must be on the allowlist. Whole normalized URLs are compared, never
+  // prefixes or host suffixes.
+  const allowedHrefs = new Set([...DEFAULT_REDIRECT_URIS, ...allowedRedirectUris].map((uri) => new URL(uri).href));
   const validRedirectUri = (uri) => {
-    let u;
-    try {
-      u = new URL(uri);
-    } catch {
-      return false;
-    }
-    if (u.protocol === "https:") return true;
-    // Loopback redirects are allowed for local dev clients (MCP Inspector).
+    const u = parseRedirectUri(uri);
+    if (!u) return false;
+    if (u.protocol === "https:") return allowedHrefs.has(u.href);
+    // Loopback redirects are allowed on any port for local clients (Claude
+    // Code, MCP Inspector): the code never leaves the user's machine.
     return u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
   };
 
@@ -140,7 +174,7 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     [SCOPE_FULL]: "full read/write access",
     [SCOPE_LIMITED]: "limited access: read everything and organise (categories, tags, payees, review, splits, budgets), no amounts, dates, deletes or accounts",
   };
-  const consentPage = ({ txn, scope, error }) => `<!doctype html>
+  const consentPage = ({ txn, scope, redirectUri, clientName, error }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
@@ -158,6 +192,9 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   input { border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
   button { margin-top: .75rem; border: none; background: #4a5ecc; color: #fff;
            cursor: pointer; }
+  .dest { border: 2px solid #4a5ecc; border-radius: 8px; padding: .6rem;
+          opacity: 1; overflow-wrap: anywhere; }
+  .dest strong { display: block; font-size: 1.1rem; }
   .err { color: #c33; font-size: .85rem; }
 </style></head><body>
 <form method="post" action="/consent" autocomplete="off">
@@ -165,6 +202,12 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   <p>An MCP client is requesting ${scopeText[scope]} to your Lunch Money data.
      Enter the access token (<code>MCP_AUTH_TOKEN</code>) to approve. The
      limited token (<code>MCP_LIMITED_TOKEN</code>) always grants limited access.</p>
+  <p class="dest">Access will be sent to
+     <strong>${escapeHtml(new URL(redirectUri).host)}</strong>
+     Client name (unverified, chosen by the client):
+     <bdi>${escapeHtml(clientName || "none given")}</bdi></p>
+  <p>Only continue if you started this connection yourself and recognise the
+     address above.</p>
   ${error ? `<p class="err">${error}</p>` : ""}
   <input type="hidden" name="txn" value="${txn}">
   <input type="password" name="password" placeholder="Access token" required autofocus>
@@ -195,16 +238,16 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   for (const p of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"])
     router.get(p, (_req, res) => res.json(prMetadata));
 
-  // RFC 7591 dynamic client registration, open by design: registering a
-  // client grants nothing — only the consent password turns a client into
-  // an authorized one. The client_id is a signed blob carrying its own
+  // RFC 7591 dynamic client registration. Anyone may register, but only with
+  // allowlisted redirect URIs, and registering grants nothing: the consent
+  // password is what turns a client into an authorized one. The client_id is a signed blob carrying its own
   // redirect_uris, so no registry is kept.
   router.post("/register", express.json({ limit: "16kb" }), (req, res) => {
     const { redirect_uris: uris, client_name: name } = req.body ?? {};
     if (!Array.isArray(uris) || uris.length === 0 || uris.length > 8 || !uris.every(validRedirectUri)) {
       return res.status(400).json({
         error: "invalid_client_metadata",
-        error_description: "redirect_uris must be https or loopback http URLs",
+        error_description: "redirect_uris must be loopback http URLs or https URLs this server allows (ALLOWED_REDIRECT_URIS)",
       });
     }
     const clientId = sign({
@@ -232,6 +275,10 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     if (!client) return res.status(400).type("text/plain").send("invalid client_id");
     if (!client.ru.includes(q.redirect_uri))
       return res.status(400).type("text/plain").send("redirect_uri not registered");
+    // client_ids never expire, so one issued under a wider allowlist (or
+    // before there was one) still verifies. The current list decides.
+    if (!validRedirectUri(q.redirect_uri))
+      return res.status(400).type("text/plain").send("redirect_uri not allowed by this server (see ALLOWED_REDIRECT_URIS)");
 
     const back = (error) => {
       const u = new URL(q.redirect_uri);
@@ -248,18 +295,19 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       t: "txn",
       cid: b64url(sha256(String(q.client_id))),
       redirect_uri: q.redirect_uri,
+      name: client.name,
       challenge: String(q.code_challenge),
       state: q.state ? String(q.state) : undefined,
       scope: requestedScope(q.scope),
       exp: now() + TXN_TTL_S,
       jti: randomBytes(8).toString("hex"),
     });
-    res.type("html").send(consentPage({ txn, scope: requestedScope(q.scope) }));
+    res.type("html").send(consentPage({ txn, scope: requestedScope(q.scope), redirectUri: q.redirect_uri, clientName: client.name }));
   });
 
   router.post("/consent", express.urlencoded({ extended: false, limit: "16kb" }), async (req, res) => {
     const txn = verify(req.body?.txn, "txn");
-    if (!txn || !SCOPES.includes(txn.scope))
+    if (!txn || !SCOPES.includes(txn.scope) || !validRedirectUri(txn.redirect_uri))
       return res.status(400).type("text/plain").send("expired or invalid request — restart the connection from your MCP client");
     const password = String(req.body?.password ?? "");
     // The password sets the ceiling: the limited one never yields more.
@@ -270,7 +318,13 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       // Flat-rate damping on top of Caddy's per-IP rate limit. The secret is
       // machine-generated (≥256-bit) so online guessing is hopeless anyway.
       await new Promise((r) => setTimeout(r, 750));
-      return res.status(401).type("html").send(consentPage({ txn: req.body?.txn, scope: txn.scope, error: "Wrong access token." }));
+      return res.status(401).type("html").send(consentPage({
+        txn: req.body?.txn,
+        scope: txn.scope,
+        redirectUri: txn.redirect_uri,
+        clientName: txn.name,
+        error: "Wrong access token.",
+      }));
     }
     const code = sign({
       t: "code",
