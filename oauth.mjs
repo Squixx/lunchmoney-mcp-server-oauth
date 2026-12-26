@@ -22,6 +22,8 @@
 // MCP_AUTH_TOKEN via HKDF. Consequences:
 //   - Restarts do not invalidate sessions (no re-auth after redeploys).
 //   - Rotating MCP_AUTH_TOKEN invalidates every client and token at once.
+//   - Issued tokens can't be revoked one by one. A refresh hands out a new
+//     refresh token, but the old one keeps working until its own expiry.
 //   - Authorization codes are single-use only per-process (in-memory replay
 //     guard); a restart inside the 2-minute code lifetime would allow one
 //     replay. Accepted: single-user server behind TLS.
@@ -39,7 +41,7 @@ import { SCOPE_FULL, SCOPE_LIMITED, SCOPES } from "./scope.mjs";
 const CODE_TTL_S = 120; // authorization codes: one Claude round-trip
 const TXN_TTL_S = 600; // consent form validity: human time scale
 const ACCESS_TTL_S = 3600; // access tokens: 1 hour
-const REFRESH_TTL_S = 90 * 24 * 3600; // refresh tokens: 90 days (rotated on use)
+const REFRESH_TTL_S = 90 * 24 * 3600; // refresh tokens: 90 days from issue, reusable until then
 
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const sha256 = (s) => createHash("sha256").update(s).digest();
@@ -316,9 +318,11 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     if (b.grant_type === "refresh_token") {
       const rt = verify(b.refresh_token, "refresh");
       if (!rt || !SCOPES.includes(rt.scope)) return fail("invalid_grant");
-      // Rotation: every refresh hands out a new refresh token; the 90-day
-      // window slides as long as the connector stays in use. The scope comes
-      // from the old token only: a refresh can't widen it.
+      if (!b.client_id || b64url(sha256(String(b.client_id))) !== rt.cid) return fail("invalid_grant");
+      // Every refresh hands out a new refresh token, so the 90-day window
+      // slides as long as the connector stays in use. The old token is not
+      // invalidated: that would need stored state. The scope comes from the
+      // old token only: a refresh can't widen it.
       return issueTokens(rt.cid, rt.scope);
     }
     return fail("unsupported_grant_type");
