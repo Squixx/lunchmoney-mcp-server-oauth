@@ -20,22 +20,32 @@ const check = (name, cond, extra = "") => {
   if (!cond) failures++;
 };
 
-const srv = spawn("node", ["server.mjs"], {
-  env: {
-    ...process.env,
-    PORT: String(PORT),
-    BASE_URL: BASE,
-    MCP_AUTH_TOKEN: SECRET,
-    MCP_LIMITED_TOKEN: LIMITED,
-    LUNCHMONEY_API_TOKEN: "fake-token-for-smoke-test",
-  },
-  stdio: ["ignore", "pipe", "inherit"],
-});
-await new Promise((res, rej) => {
-  srv.stdout.on("data", (d) => d.toString().includes("listening") && res());
-  srv.on("exit", (c) => rej(new Error(`server exited with ${c} before listening`)));
-  setTimeout(() => rej(new Error("startup timeout")), 5000);
-});
+const spawnServer = (port, allowedRedirectUris = "") =>
+  spawn("node", ["server.mjs"], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      BASE_URL: `http://127.0.0.1:${port}`,
+      MCP_AUTH_TOKEN: SECRET,
+      MCP_LIMITED_TOKEN: LIMITED,
+      LUNCHMONEY_API_TOKEN: "fake-token-for-smoke-test",
+      ALLOWED_REDIRECT_URIS: allowedRedirectUris,
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+const listening = (proc) =>
+  new Promise((res, rej) => {
+    proc.stdout.on("data", (d) => d.toString().includes("listening") && res());
+    proc.on("exit", (c) => rej(new Error(`server exited with ${c} before listening`)));
+    setTimeout(() => rej(new Error("startup timeout")), 5000).unref();
+  });
+
+const srv = spawnServer(PORT);
+await listening(srv);
+// Same secret, wider redirect allowlist (started further down).
+const WIDE_PORT = 3198;
+const WIDE = `http://127.0.0.1:${WIDE_PORT}`;
+let wideSrv;
 
 const form = (path, body) =>
   fetch(BASE + path, {
@@ -225,6 +235,85 @@ try {
   j = await callAs(tok2.access_token, "update_transaction", { transaction_id: 1, update: { amount: 1 } });
   check("full: update_transaction.amount passes", !refused(j), errText(j).slice(0, 200));
 
+  // Redirect allowlist: the owner of the redirect URI receives the code.
+  const register = (base, uris, name = "smoke") =>
+    fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ redirect_uris: uris, client_name: name }),
+    });
+  for (const uri of [
+    "https://other.example/cb",
+    "https://claude.ai.other.example/api/mcp/auth_callback",
+    "https://claude.ai@other.example/api/mcp/auth_callback",
+    "https://user@claude.ai/api/mcp/auth_callback",
+    "https://claude.ai:8443/api/mcp/auth_callback",
+    "https://claude.ai/api/mcp/auth_callback/",
+    "https://claude.ai/api/mcp/auth_callback/../other",
+    "https://claude.ai/api/mcp/AUTH_CALLBACK",
+    "https://claude.ai/api/mcp/auth_callback?x=1",
+    "http://claude.ai/api/mcp/auth_callback",
+    "https://localhost/cb",
+    "http://localhost.other.example/cb",
+    "http://localhost@other.example/cb",
+    "http://user@localhost/cb",
+    [redirectUri],
+  ])
+    check(`DCR refuses ${JSON.stringify(uri)}`, (await register(BASE, [uri])).status === 400);
+  check("DCR refuses a mix of allowed and other redirects", (await register(BASE, [redirectUri, "https://other.example/cb"])).status === 400);
+
+  const evilName = `<img src=x onerror="alert(1)">&'Evil`;
+  const evilNameHtml = "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&amp;&#39;Evil";
+  const showsClient = (html, host) =>
+    html.includes(`<strong>${host}</strong>`) && html.includes(evilNameHtml) && !html.includes("<img") && /unverified/i.test(html);
+  // The whole flow up to the code, checking the consent page on the way.
+  const consentFlow = async (base, uri) => {
+    const { host } = new URL(uri);
+    const reg = await (await register(base, [uri], evilName)).json();
+    const qs = authQs({ client_id: reg.client_id, redirect_uri: uri });
+    const page = await (await fetch(`${base}/authorize?${qs}`)).text();
+    check(`consent page shows ${host} and the escaped client name`, showsClient(page, host), page.slice(-900));
+    const txn = /name="txn" value="([^"]+)"/.exec(page)?.[1] ?? "";
+    const post = (password) =>
+      fetch(`${base}/consent`, { method: "POST", body: new URLSearchParams({ txn, password }), redirect: "manual" });
+    const retry = await post("wrong");
+    const retryPage = await retry.text();
+    check(`consent page still shows ${host} after a wrong password`, retry.status === 401 && showsClient(retryPage, host), retryPage.slice(-900));
+    const loc = (await post(SECRET)).headers.get("location") ?? "";
+    check(`${uri} receives the code`, loc.startsWith(`${uri}?code=`), loc);
+    return { qs, txn };
+  };
+  await consentFlow(BASE, redirectUri);
+  for (const uri of ["http://localhost:3118/callback", "http://127.0.0.1:54321/callback", "http://[::1]:6274/oauth/callback"])
+    await consentFlow(BASE, uri);
+
+  const extraUri = "https://client.example/oauth/cb";
+  wideSrv = spawnServer(WIDE_PORT, ` https://first.example/cb, ${extraUri},`);
+  await listening(wideSrv);
+  const extra = await consentFlow(WIDE, extraUri);
+  check("ALLOWED_REDIRECT_URIS keeps the claude.ai callback", (await register(WIDE, [redirectUri])).status === 201);
+  check("ALLOWED_REDIRECT_URIS allows nothing else", (await register(WIDE, ["https://other.example/cb"])).status === 400);
+
+  // Validly signed artifacts from the wider list, replayed on the strict server.
+  r = await fetch(`${BASE}/authorize?${extra.qs}`, { redirect: "manual" });
+  check("authorize refuses an old client_id outside the allowlist", r.status === 400 && /not allowed/.test(await r.text()), String(r.status));
+  // An OAuth error must not be redirected there either.
+  extra.qs.set("response_type", "token");
+  r = await fetch(`${BASE}/authorize?${extra.qs}`, { redirect: "manual" });
+  check("authorize sends no error redirect outside the allowlist", r.status === 400, String(r.status));
+  r = await form("/consent", { txn: extra.txn, password: SECRET });
+  check("consent issues no code outside the allowlist", r.status === 400 && !r.headers.get("location"), String(r.status));
+
+  wideSrv.kill("SIGTERM");
+  await new Promise((res) => wideSrv.on("exit", res));
+  for (const bad of ["http://client.example/cb", "client.example/cb", "https://*.example/cb", "https://user@client.example/cb", `${extraUri},nope`]) {
+    wideSrv = spawnServer(WIDE_PORT, bad);
+    const exited = new Promise((res) => wideSrv.on("exit", res));
+    const started = await listening(wideSrv).then(() => true, () => false);
+    if (started) wideSrv.kill("SIGTERM");
+    check(`startup refuses ALLOWED_REDIRECT_URIS=${bad}`, (await exited) === 1 && !started);
+  }
+
   r = await mcp(null, tok2.access_token, "GET");
   check("GET /mcp → 405 (stateless)", r.status === 405);
 
@@ -232,6 +321,7 @@ try {
   check("healthz unauthenticated", r.status === 200 && (await r.text()) === "ok");
 } finally {
   srv.kill("SIGTERM");
+  wideSrv?.kill("SIGTERM");
 }
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

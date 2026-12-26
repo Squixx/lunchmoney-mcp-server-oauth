@@ -19,6 +19,10 @@ services:
       - MCP_AUTH_TOKEN=${LUNCHMONEY_MCP_TOKEN:?set in .env}
       # Optional: a consent password that only grants the limited scope.
       - MCP_LIMITED_TOKEN=${LUNCHMONEY_MCP_LIMITED_TOKEN:-}
+      # Optional: extra https OAuth redirect URIs (comma-separated, exact).
+      # claude.ai and loopback clients work without it; any other hosted
+      # client needs its callback listed here.
+      - ALLOWED_REDIRECT_URIS=${ALLOWED_REDIRECT_URIS:-}
       # Public URL your reverse proxy serves this under (OAuth issuer):
       - BASE_URL=https://lm.example.com
       - PORT=3000
