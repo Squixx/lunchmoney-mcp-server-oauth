@@ -18,7 +18,7 @@ import { initializeConfig } from "@akutishevsky/lunchmoney-mcp/config";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createOAuth } from "./oauth.mjs";
+import { createOAuth, parseAllowedRedirectUris } from "./oauth.mjs";
 import { sanitizeRpcBody } from "./sanitize.mjs";
 import { SCOPE_LIMITED, applyScope, checkLimitedCall } from "./scope.mjs";
 
@@ -26,6 +26,8 @@ const PORT = Number(process.env.PORT ?? 3000);
 const { LUNCHMONEY_API_TOKEN, MCP_AUTH_TOKEN, BASE_URL } = process.env;
 // Optional second consent password; it only ever yields the limited scope.
 const MCP_LIMITED_TOKEN = process.env.MCP_LIMITED_TOKEN || undefined;
+// Optional extra https redirect URIs for OAuth clients; null when invalid.
+const allowedRedirectUris = parseAllowedRedirectUris(process.env.ALLOWED_REDIRECT_URIS);
 
 for (const [name, ok] of [
   ["LUNCHMONEY_API_TOKEN", !!LUNCHMONEY_API_TOKEN],
@@ -36,6 +38,7 @@ for (const [name, ok] of [
     "MCP_LIMITED_TOKEN (optional; min 32 chars, different from MCP_AUTH_TOKEN)",
     MCP_LIMITED_TOKEN === undefined || (MCP_LIMITED_TOKEN.length >= 32 && MCP_LIMITED_TOKEN !== MCP_AUTH_TOKEN),
   ],
+  ["ALLOWED_REDIRECT_URIS (optional; comma-separated exact https URIs)", allowedRedirectUris !== null],
 ]) {
   if (!ok) {
     console.error(`FATAL: missing or invalid env var: ${name}`);
@@ -83,6 +86,7 @@ const { router: oauthRouter, requireAuth } = createOAuth({
   authPassword: MCP_AUTH_TOKEN,
   limitedPassword: MCP_LIMITED_TOKEN,
   serviceName: "lunchmoney-mcp",
+  allowedRedirectUris,
 });
 
 const app = express();
