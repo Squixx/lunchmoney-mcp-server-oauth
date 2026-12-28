@@ -100,8 +100,19 @@ try {
       ...overrides,
     });
   r = await fetch(`${BASE}/authorize?${authQs()}`);
-  const txn = /name="txn" value="([^"]+)"/.exec(await r.text())?.[1];
+  const page = await r.text();
+  const txn = /name="txn" value="([^"]+)"/.exec(page)?.[1];
   check("authorize renders consent form", r.status === 200 && !!txn);
+
+  const cspOk = (resp, html) => {
+    const csp = resp.headers.get("content-security-policy") ?? "";
+    const nonce = /style-src 'nonce-([^']+)'/.exec(csp)?.[1];
+    return (
+      ["default-src 'none'", "frame-ancestors 'none'", "base-uri 'none'"].every((d) => csp.split("; ").includes(d)) &&
+      !!nonce && html.includes(`<style nonce="${nonce}">`)
+    );
+  };
+  check("authorize page has a CSP", cspOk(r, page), r.headers.get("content-security-policy"));
 
   r = await fetch(`${BASE}/authorize?${authQs({ client_id: "bogus" })}`);
   check("authorize rejects bogus client_id (no redirect)", r.status === 400);
@@ -110,8 +121,25 @@ try {
 
   // Consent: wrong password refused, right password redirects with code
   r = await form("/consent", { txn, password: "wrong" });
+  const retryPage = await r.text();
   check("consent rejects wrong password", r.status === 401);
-  r = await form("/consent", { txn, password: SECRET });
+  check("wrong-password page has a CSP", cspOk(r, retryPage), r.headers.get("content-security-policy"));
+  const retryTxn = /name="txn" value="([^"]+)"/.exec(retryPage)?.[1];
+  check("wrong-password page keeps the txn", retryTxn === txn, retryTxn);
+
+  // A txn must match byte for byte what the server signed, and markup added
+  // to it must never reach the page.
+  for (const [name, suffix] of [
+    ["an extra part", '."><b>injected</b>'],
+    ["= plus markup after the MAC", '="><b>injected</b>'],
+  ]) {
+    r = await form("/consent", { txn: txn + suffix, password: "wrong" });
+    const body = await r.text();
+    check(`txn with ${name} rejected`, r.status === 400, String(r.status));
+    check(`txn with ${name} not echoed`, !body.includes("injected"), body.slice(-300));
+  }
+
+  r = await form("/consent", { txn: retryTxn, password: SECRET });
   const loc = new URL(r.headers.get("location"));
   const code = loc.searchParams.get("code");
   check("consent redirects with code + state", r.status === 303 && !!code && loc.searchParams.get("state") === "xyz123");
@@ -135,6 +163,24 @@ try {
   r = await form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: reg.client_id });
   const tok2 = await r.json();
   check("refresh grant rotates tokens", r.status === 200 && !!tok2.access_token && tok2.refresh_token !== tok.refresh_token);
+
+  // Refresh tokens are bound to the client they were issued to
+  r = await fetch(`${BASE}/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ redirect_uris: [redirectUri], client_name: "other" }),
+  });
+  const otherReg = await r.json();
+  check("second client registered", r.status === 201 && !!otherReg.client_id && otherReg.client_id !== reg.client_id);
+  for (const [name, client] of [
+    ["missing", {}],
+    ["bogus", { client_id: "bogus" }],
+    ["another client's", { client_id: otherReg.client_id }],
+  ]) {
+    r = await form("/token", { grant_type: "refresh_token", refresh_token: tok.refresh_token, ...client });
+    const body = await r.json();
+    check(`refresh rejects ${name} client_id`, r.status === 400 && body.error === "invalid_grant", `${r.status} ${body.error}`);
+  }
 
   // MCP endpoint: 401 without token, JSON-RPC with token
   const initBody = {

@@ -22,6 +22,8 @@
 // MCP_AUTH_TOKEN via HKDF. Consequences:
 //   - Restarts do not invalidate sessions (no re-auth after redeploys).
 //   - Rotating MCP_AUTH_TOKEN invalidates every client and token at once.
+//   - Issued tokens can't be revoked one by one. A refresh hands out a new
+//     refresh token, but the old one keeps working until its own expiry.
 //   - Authorization codes are single-use only per-process (in-memory replay
 //     guard); a restart inside the 2-minute code lifetime would allow one
 //     replay. Accepted: single-user server behind TLS.
@@ -39,7 +41,7 @@ import { SCOPE_FULL, SCOPE_LIMITED, SCOPES } from "./scope.mjs";
 const CODE_TTL_S = 120; // authorization codes: one Claude round-trip
 const TXN_TTL_S = 600; // consent form validity: human time scale
 const ACCESS_TTL_S = 3600; // access tokens: 1 hour
-const REFRESH_TTL_S = 90 * 24 * 3600; // refresh tokens: 90 days (rotated on use)
+const REFRESH_TTL_S = 90 * 24 * 3600; // refresh tokens: 90 days from issue, reusable until then
 
 const b64url = (buf) => Buffer.from(buf).toString("base64url");
 const sha256 = (s) => createHash("sha256").update(s).digest();
@@ -49,6 +51,10 @@ const now = () => Math.floor(Date.now() / 1000);
 // fixed-size digests instead of the raw strings.
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
 
+// For text and quoted attribute values.
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+
 // The scope a client asked for: the narrowest of ours it named, full when it
 // named none of them. Other scope values (offline_access etc.) are ignored.
 const requestedScope = (raw) => {
@@ -57,9 +63,6 @@ const requestedScope = (raw) => {
   if (asked.includes(SCOPE_LIMITED)) return SCOPE_LIMITED;
   return SCOPE_FULL;
 };
-
-const escapeHtml = (s) =>
-  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // The one callback the hosted Claude apps (web, desktop, mobile) use:
 // https://claude.com/docs/connectors/building/authentication
@@ -108,16 +111,13 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   // Returns the payload iff signature is valid, `t` matches, and not expired.
   const verify = (token, type) => {
     if (typeof token !== "string" || token.length > 4096) return null;
-    const [body, mac] = token.split(".");
-    if (!body || !mac) return null;
-    const expected = createHmac("sha256", signingKey).update(body).digest();
-    let given;
-    try {
-      given = Buffer.from(mac, "base64url");
-    } catch {
-      return null;
-    }
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+    const parts = token.split(".");
+    if (parts.length !== 2) return null;
+    const [body, mac] = parts;
+    // Compare the encoded MAC, not the decoded bytes: Node's base64url decoder
+    // skips junk, so many different strings decode to the same MAC.
+    const expected = b64url(createHmac("sha256", signingKey).update(body).digest());
+    if (!safeEqual(mac, expected)) return null;
     let payload;
     try {
       payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
@@ -174,12 +174,12 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     [SCOPE_FULL]: "full read/write access",
     [SCOPE_LIMITED]: "limited access: read everything and organise (categories, tags, payees, review, splits, budgets), no amounts, dates, deletes or accounts",
   };
-  const consentPage = ({ txn, scope, redirectUri, clientName, error }) => `<!doctype html>
+  const consentPage = ({ txn, scope, redirectUri, clientName, error, nonce }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${serviceName} — authorize</title>
-<style>
+<title>${escapeHtml(serviceName)} — authorize</title>
+<style nonce="${escapeHtml(nonce)}">
   :root { color-scheme: light dark; }
   body { font-family: system-ui, sans-serif; display: grid; place-items: center;
          min-height: 100vh; margin: 0; background: Canvas; color: CanvasText; }
@@ -198,8 +198,8 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   .err { color: #c33; font-size: .85rem; }
 </style></head><body>
 <form method="post" action="/consent" autocomplete="off">
-  <h1>${serviceName}</h1>
-  <p>An MCP client is requesting ${scopeText[scope]} to your Lunch Money data.
+  <h1>${escapeHtml(serviceName)}</h1>
+  <p>An MCP client is requesting ${escapeHtml(scopeText[scope])} to your Lunch Money data.
      Enter the access token (<code>MCP_AUTH_TOKEN</code>) to approve. The
      limited token (<code>MCP_LIMITED_TOKEN</code>) always grants limited access.</p>
   <p class="dest">Access will be sent to
@@ -208,11 +208,22 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
      <bdi>${escapeHtml(clientName || "none given")}</bdi></p>
   <p>Only continue if you started this connection yourself and recognise the
      address above.</p>
-  ${error ? `<p class="err">${error}</p>` : ""}
-  <input type="hidden" name="txn" value="${txn}">
+  ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
+  <input type="hidden" name="txn" value="${escapeHtml(txn)}">
   <input type="password" name="password" placeholder="Access token" required autofocus>
   <button type="submit">Authorize</button>
 </form></body></html>`;
+
+  const sendConsentPage = (res, status, params) => {
+    const nonce = randomBytes(16).toString("base64");
+    // No form-action: Chromium also applies it to the redirect after the POST,
+    // so 'self' blocks the 303 back to the client and breaks the login.
+    res.set(
+      "Content-Security-Policy",
+      `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    );
+    return res.status(status).type("html").send(consentPage({ ...params, nonce }));
+  };
 
   const router = express.Router();
 
@@ -302,7 +313,7 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       exp: now() + TXN_TTL_S,
       jti: randomBytes(8).toString("hex"),
     });
-    res.type("html").send(consentPage({ txn, scope: requestedScope(q.scope), redirectUri: q.redirect_uri, clientName: client.name }));
+    sendConsentPage(res, 200, { txn, scope: requestedScope(q.scope), redirectUri: q.redirect_uri, clientName: client.name });
   });
 
   router.post("/consent", express.urlencoded({ extended: false, limit: "16kb" }), async (req, res) => {
@@ -318,13 +329,13 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       // Flat-rate damping on top of Caddy's per-IP rate limit. The secret is
       // machine-generated (≥256-bit) so online guessing is hopeless anyway.
       await new Promise((r) => setTimeout(r, 750));
-      return res.status(401).type("html").send(consentPage({
-        txn: req.body?.txn,
+      return sendConsentPage(res, 401, {
+        txn: req.body.txn,
         scope: txn.scope,
         redirectUri: txn.redirect_uri,
         clientName: txn.name,
         error: "Wrong access token.",
-      }));
+      });
     }
     const code = sign({
       t: "code",
@@ -370,9 +381,11 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     if (b.grant_type === "refresh_token") {
       const rt = verify(b.refresh_token, "refresh");
       if (!rt || !SCOPES.includes(rt.scope)) return fail("invalid_grant");
-      // Rotation: every refresh hands out a new refresh token; the 90-day
-      // window slides as long as the connector stays in use. The scope comes
-      // from the old token only: a refresh can't widen it.
+      if (!b.client_id || b64url(sha256(String(b.client_id))) !== rt.cid) return fail("invalid_grant");
+      // Every refresh hands out a new refresh token, so the 90-day window
+      // slides as long as the connector stays in use. The old token is not
+      // invalidated: that would need stored state. The scope comes from the
+      // old token only: a refresh can't widen it.
       return issueTokens(rt.cid, rt.scope);
     }
     return fail("unsupported_grant_type");
