@@ -49,6 +49,10 @@ const now = () => Math.floor(Date.now() / 1000);
 // fixed-size digests instead of the raw strings.
 const safeEqual = (a, b) => timingSafeEqual(sha256(a), sha256(b));
 
+// For text and quoted attribute values.
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+
 // The scope a client asked for: the narrowest of ours it named, full when it
 // named none of them. Other scope values (offline_access etc.) are ignored.
 const requestedScope = (raw) => {
@@ -75,16 +79,13 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   // Returns the payload iff signature is valid, `t` matches, and not expired.
   const verify = (token, type) => {
     if (typeof token !== "string" || token.length > 4096) return null;
-    const [body, mac] = token.split(".");
-    if (!body || !mac) return null;
-    const expected = createHmac("sha256", signingKey).update(body).digest();
-    let given;
-    try {
-      given = Buffer.from(mac, "base64url");
-    } catch {
-      return null;
-    }
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+    const parts = token.split(".");
+    if (parts.length !== 2) return null;
+    const [body, mac] = parts;
+    // Compare the encoded MAC, not the decoded bytes: Node's base64url decoder
+    // skips junk, so many different strings decode to the same MAC.
+    const expected = b64url(createHmac("sha256", signingKey).update(body).digest());
+    if (!safeEqual(mac, expected)) return null;
     let payload;
     try {
       payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
@@ -140,12 +141,12 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
     [SCOPE_FULL]: "full read/write access",
     [SCOPE_LIMITED]: "limited access: read everything and organise (categories, tags, payees, review, splits, budgets), no amounts, dates, deletes or accounts",
   };
-  const consentPage = ({ txn, scope, error }) => `<!doctype html>
+  const consentPage = ({ txn, scope, error, nonce }) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${serviceName} — authorize</title>
-<style>
+<title>${escapeHtml(serviceName)} — authorize</title>
+<style nonce="${escapeHtml(nonce)}">
   :root { color-scheme: light dark; }
   body { font-family: system-ui, sans-serif; display: grid; place-items: center;
          min-height: 100vh; margin: 0; background: Canvas; color: CanvasText; }
@@ -161,15 +162,26 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
   .err { color: #c33; font-size: .85rem; }
 </style></head><body>
 <form method="post" action="/consent" autocomplete="off">
-  <h1>${serviceName}</h1>
-  <p>An MCP client is requesting ${scopeText[scope]} to your Lunch Money data.
+  <h1>${escapeHtml(serviceName)}</h1>
+  <p>An MCP client is requesting ${escapeHtml(scopeText[scope])} to your Lunch Money data.
      Enter the access token (<code>MCP_AUTH_TOKEN</code>) to approve. The
      limited token (<code>MCP_LIMITED_TOKEN</code>) always grants limited access.</p>
-  ${error ? `<p class="err">${error}</p>` : ""}
-  <input type="hidden" name="txn" value="${txn}">
+  ${error ? `<p class="err">${escapeHtml(error)}</p>` : ""}
+  <input type="hidden" name="txn" value="${escapeHtml(txn)}">
   <input type="password" name="password" placeholder="Access token" required autofocus>
   <button type="submit">Authorize</button>
 </form></body></html>`;
+
+  const sendConsentPage = (res, status, params) => {
+    const nonce = randomBytes(16).toString("base64");
+    // No form-action: Chromium also applies it to the redirect after the POST,
+    // so 'self' blocks the 303 back to the client and breaks the login.
+    res.set(
+      "Content-Security-Policy",
+      `default-src 'none'; style-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    );
+    return res.status(status).type("html").send(consentPage({ ...params, nonce }));
+  };
 
   const router = express.Router();
 
@@ -254,7 +266,7 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       exp: now() + TXN_TTL_S,
       jti: randomBytes(8).toString("hex"),
     });
-    res.type("html").send(consentPage({ txn, scope: requestedScope(q.scope) }));
+    sendConsentPage(res, 200, { txn, scope: requestedScope(q.scope) });
   });
 
   router.post("/consent", express.urlencoded({ extended: false, limit: "16kb" }), async (req, res) => {
@@ -270,7 +282,7 @@ export function createOAuth({ baseUrl, authPassword, limitedPassword, serviceNam
       // Flat-rate damping on top of Caddy's per-IP rate limit. The secret is
       // machine-generated (≥256-bit) so online guessing is hopeless anyway.
       await new Promise((r) => setTimeout(r, 750));
-      return res.status(401).type("html").send(consentPage({ txn: req.body?.txn, scope: txn.scope, error: "Wrong access token." }));
+      return sendConsentPage(res, 401, { txn: req.body.txn, scope: txn.scope, error: "Wrong access token." });
     }
     const code = sign({
       t: "code",
