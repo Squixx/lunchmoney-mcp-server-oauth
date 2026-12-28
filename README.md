@@ -30,8 +30,8 @@ were all bad:
 
 This server closes the gap: it implements the minimal OAuth 2.1 surface
 Claude needs (RFC 8414 + RFC 9728 discovery, RFC 7591 dynamic client
-registration, authorization-code grant with mandatory S256 PKCE, rotating
-refresh tokens), with a single shared secret as the consent "login". Your
+registration, authorization-code grant with mandatory S256 PKCE, refresh
+tokens), with a single shared secret as the consent "login". Your
 API token never leaves your box.
 
 ## How it works
@@ -57,7 +57,7 @@ store, which means:
 |----------|----------|
 | authorization code | 2 min, single-use |
 | access token | 1 hour |
-| refresh token | 90 days, rotated on every refresh |
+| refresh token | 90 days from issue; a refresh issues a new one but does not invalidate the old one |
 
 ## Scopes
 
@@ -199,6 +199,12 @@ Honest list — read before exposing your finances to the internet:
 - Authorization codes are replay-guarded in memory only: a container
   restart inside a code's 2-minute lifetime would allow one replay.
   Accepted for a single-user server behind TLS.
+- Refresh tokens are bound to the client they were issued to, but they are
+  not single-use. A refresh issues a new token and leaves the old one valid
+  for up to 90 days from its issue, so a leaked refresh token (with its
+  client ID) keeps working and reuse is not detected. The only way to
+  revoke issued tokens is rotating `MCP_AUTH_TOKEN`, which revokes
+  everything.
 - The Lunch Money API token sits in the container's environment. Anyone
   with Docker host access owns your data anyway.
 - MCP prompt-injection caveat: any tool-using LLM can be manipulated by
