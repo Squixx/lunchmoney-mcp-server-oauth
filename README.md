@@ -171,6 +171,53 @@ or a value is invalid.
 > no wildcards. Only list callbacks of services you trust: whoever runs one
 > receives the access you approve.
 
+### Hermes Agent
+
+Whether [Hermes](https://github.com/NousResearch/hermes-agent) needs
+`ALLOWED_REDIRECT_URIS` depends on where you start the login:
+
+| Login from | Redirect URI Hermes registers | Setting needed |
+|------------|-------------------------------|----------------|
+| Terminal (`hermes mcp login lunchmoney`) or the desktop app | `http://127.0.0.1:<port>/callback` | none |
+| Web dashboard with a public `https` URL | `https://<dashboard host>/api/mcp/oauth/callback/<server name>` | that exact URL |
+
+Add the server to Hermes' `config.yaml`:
+
+```yaml
+mcp_servers:
+  lunchmoney:
+    url: "https://lm.example.com/mcp"
+    auth: oauth
+    oauth:
+      scope: "lunchmoney:limited"  # optional, leave out for full access
+```
+
+An agent that reads untrusted text is safer with the limited scope. Enter
+`MCP_LIMITED_TOKEN` on the consent page to enforce it (see *Scopes*).
+
+**Terminal login.** If Hermes runs on another machine, the browser ends on a
+connection error after you approve. Copy the full URL from the address bar and
+paste it at the Hermes prompt.
+
+**Dashboard login:**
+
+1. Set `HERMES_DASHBOARD_PUBLIC_URL=https://hermes.example.com` for Hermes (or
+   `dashboard.public_url` in `config.yaml`), so it builds the callback from its
+   public URL.
+2. Allow that callback on this server and recreate the container. The last part
+   is the name under `mcp_servers`, so renaming the entry changes the URL:
+
+   ```sh
+   ALLOWED_REDIRECT_URIS=https://hermes.example.com/api/mcp/oauth/callback/lunchmoney
+   ```
+3. Start the login from the dashboard and check that the consent page shows
+   `hermes.example.com`.
+
+A dashboard opened over plain `http` on a LAN address can't be allowed: only
+`https` and loopback URIs are accepted. Use the terminal login there. If you set
+`oauth.redirect_uri` in Hermes, that value is used instead and is the one to
+allow.
+
 ## Endpoints
 
 | Method | Path | Purpose |
