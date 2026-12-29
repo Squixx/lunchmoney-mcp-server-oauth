@@ -357,7 +357,8 @@ security posture, and keep it honest about its limitations.
 - **Found a bug or have an idea?** Open an [issue](https://github.com/Squixx/lunchmoney-mcp-server-oauth/issues).
 - **Sending a PR?** Run `pnpm test` first — it drives the full OAuth flow plus
   an authenticated MCP round-trip and must pass. CI runs the same checks
-  (`pnpm audit`, smoke test, multi-arch build) on every PR.
+  (`pnpm audit`, smoke test, multi-arch build) on every PR, plus a secret scan
+  and a security scan that fails only on what the PR adds.
 - Dependency and image bumps are handled by Renovate; you don't need to touch
   versions by hand (see [Versioning & releases](#versioning--releases)).
 

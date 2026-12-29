@@ -24,12 +24,20 @@ npm install -g corepack   # Node 25+ no longer bundles it
 corepack enable
 pnpm install --frozen-lockfile
 pnpm test    # full OAuth dance + authenticated MCP initialize/tools/list
-git config core.hooksPath .githooks   # Betterleaks secret scan on every commit
+git config core.hooksPath .githooks   # secret and security scan on every commit
+python3 .github/scripts/opengrep.py install   # the security scanner, once per version
 ```
 
 The pre-commit hook needs [Betterleaks](https://github.com/betterleaks/betterleaks)
 v2 on your `PATH` (`brew install --cask betterleaks/tap/betterleaks`); without
 it the hook warns and skips, and CI still catches the leak.
+
+It also runs [Opengrep](https://github.com/opengrep/opengrep), which blocks
+security problems your change adds; findings that were already there pass. The
+`install` line above needs Linux x86_64 and Python 3.11 or newer. On anything
+else skip it: the hook leaves the scan to CI. If a finding is a false positive,
+say so in a comment on that line, or on a comment line right above it, with the
+rule and the reason: `// nosemgrep: <rule> -- <reason>`.
 
 `pnpm test` boots a throwaway server on a local port with dummy credentials
 and exercises the whole flow — it makes no calls to the Lunch Money API, so
@@ -46,10 +54,10 @@ LUNCHMONEY_API_TOKEN=<token> MCP_AUTH_TOKEN=$(openssl rand -base64 48) \
 
 1. Fork and branch off `main`.
 2. Make your change; run `pnpm test` and `node --check server.mjs oauth.mjs`.
-3. Open a PR. CI runs the smoke test, `pnpm audit` and a Betterleaks secret
-   scan of the full git history on every PR, plus a
-   multi-arch image build when the PR touches something that ships in the
-   image (sources, `package.json`, the lockfile, `pnpm-workspace.yaml`,
+3. Open a PR. CI runs the smoke test, `pnpm audit`, a Betterleaks secret
+   scan of the full git history and an Opengrep security scan of what the PR
+   adds on every PR, plus a multi-arch image build when the PR touches something
+   that ships in the image (sources, `package.json`, the lockfile, `pnpm-workspace.yaml`,
    `Dockerfile`, `.dockerignore`, the build workflow) — all must pass. A
    docs-only PR skips the build, and merging it publishes nothing.
 4. **You don't need to bump the version.** Renovate handles dependency and

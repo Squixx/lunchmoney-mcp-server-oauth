@@ -32,6 +32,15 @@
       "depNameTemplate": "betterleaks/betterleaks",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Opengrep release in .github/scripts/opengrep.py. Its SHA256 is pinned next to the version and Renovate cannot update that (see the opengrep package rule).",
+      "managerFilePatterns": ["/^\\.github/scripts/opengrep\\.py$/"],
+      "matchStrings": ["OPENGREP_VERSION = \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "opengrep/opengrep",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -95,13 +104,19 @@
       "prBodyNotes": ["⚠️ **Also update `BETTERLEAKS_SHA256` in this PR**: copy the `betterleaks_{{{newVersion}}}_linux_x64.tar.gz` line from https://github.com/betterleaks/betterleaks/releases/download/v{{{newVersion}}}/checksums.txt. The secret scan fails its checksum check until it matches."]
     },
     {
+      "description": "Opengrep: never automerge. The scan script pins the release checksum, which Renovate cannot derive, so the security scan fails until a human copies it in.",
+      "matchDepNames": ["opengrep/opengrep"],
+      "automerge": false,
+      "prBodyNotes": ["⚠️ **Also update `OPENGREP_SHA256` in this PR**: `gh release view v{{{newVersion}}} -R opengrep/opengrep --json assets --jq '.assets[] | select(.name == \"opengrep_linux_x86\").digest'`, without the `sha256:` in front. The security scan fails its checksum check until it matches."]
+    },
+    {
       "description": "cross-spawn is only pinned through a pnpm override, as a security floor (>=7.1.0). v8 is ESM-only with no default export, which breaks @modelcontextprotocol/sdk's `import spawn from 'cross-spawn'` in client/stdio.js. Leave the major to the SDK. Override PRs also touch only pnpm-workspace.yaml, so bumpVersion never fires and CI's version guard fails them (#144).",
       "matchPackageNames": ["cross-spawn"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },
     {
-      "description": "Batch every update that automerges into one PR a day, so main gets one merge and at most one release per day instead of one per dependency. The matchers mirror the automerge rules above: non-major updates from the npm, Dockerfile, GitHub Actions and compose managers, minus the upstream Lunch Money tools. Manual updates stay out (majors, the regex-managed corepack and betterleaks pins), because one non-automerge update in a group blocks automerge for the whole batch. Security PRs are not grouped or scheduled: Renovate's vulnerabilityAlerts defaults (groupName null, no schedule) take precedence over packageRules. Trade-off: one update that fails CI holds the whole batch until it is fixed or excluded.",
+      "description": "Batch every update that automerges into one PR a day, so main gets one merge and at most one release per day instead of one per dependency. The matchers mirror the automerge rules above: non-major updates from the npm, Dockerfile, GitHub Actions and compose managers, minus the upstream Lunch Money tools. Manual updates stay out (majors, the regex-managed corepack, betterleaks and opengrep pins), because one non-automerge update in a group blocks automerge for the whole batch. Security PRs are not grouped or scheduled: Renovate's vulnerabilityAlerts defaults (groupName null, no schedule) take precedence over packageRules. Trade-off: one update that fails CI holds the whole batch until it is fixed or excluded.",
       "matchManagers": ["npm", "dockerfile", "github-actions", "docker-compose"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
       "matchPackageNames": ["!@akutishevsky/lunchmoney-mcp"],
