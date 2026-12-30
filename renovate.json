@@ -98,6 +98,11 @@
       "automerge": false
     },
     {
+      "description": "hono follows the MCP SDK. Nothing here imports it; it only arrives through @modelcontextprotocol/sdk, which declares hono ^4. The overrides in pnpm-workspace.yaml exist for security floors, and moving them to 5.x would force a major the SDK does not support. 4.x updates still come through. When the SDK declares hono 5, raise this cap and the overrides together.",
+      "matchPackageNames": ["hono"],
+      "allowedVersions": "<5"
+    },
+    {
       "description": "Betterleaks: never automerge. The workflow pins the release checksum, which Renovate cannot derive, so the scan fails until a human copies it in. A new release can also ship new rules that flag old commits; review those before baselining them in .betterleaksignore.",
       "matchDepNames": ["betterleaks/betterleaks"],
       "automerge": false,
